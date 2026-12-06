@@ -26,10 +26,12 @@ timerVia.startLarge = true
 --   times  = {[faction] = {[fromNodeId] = {[toNodeId] = seconds}}}, without the route: learned before routes were saved,
 --            or when the stops of a route couldn't be resolved
 --   prices = {[faction] = {[fromNodeId] = {[toNodeId] = copper}}},
+--   special = {[faction] = {[gossipKey] = {time = seconds, destination = subzone}}}, flights started from a gossip
+--             option (the druid flight from Moonglade), gossipKey is the NPC's creature ID and the option ID ("11800:97066")
 --   names  = {[nodeId] = name},
 -- }
 -- SavedVariables load after this file runs, so only read the global lazily.
----@param kind "routes"|"times"|"prices"
+---@param kind "routes"|"times"|"prices"|"special"
 ---@param create boolean?
 local function learnedData(kind, create)
 	local faction = UnitFactionGroup("player")
@@ -46,8 +48,62 @@ end
 -- No data file for unknown clients, learned times still work there
 local flightCalc = ns.FlightCalc:New(ns.FlightTimes or {}, learnedData, ns.FlightRoutes)
 
+-- Special flights start from a gossip option instead of the taxi map (the druid flight from Moonglade): choosing the
+-- option is followed directly by PLAYER_CONTROL_LOST, without TakeTaxiNode. A flight master's "I need a ride" option
+-- opens the taxi map instead, and that flight goes through TakeTaxiNode as usual.
+local GOSSIP_FLIGHT_WINDOW = 2 -- seconds from choosing the option to takeoff
+local TAXI_CHECK_DELAY = 1     -- UnitOnTaxi is still false at PLAYER_CONTROL_LOST, true a second later
+local issecretvalue = issecretvalue or function() return false end
+local pendingGossip -- {key = "<npcID>:<optionID>", time = GetTime()}
+
+local function onGossipOptionSelected(optionID)
+	pendingGossip = nil
+	local ok, guid = pcall(UnitGUID, "npc")
+	if not ok or type(guid) ~= "string" or issecretvalue(guid) or not optionID then return end
+	local npcID = guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+	if npcID then
+		pendingGossip = {key = npcID .. ":" .. optionID, time = GetTime()}
+	end
+end
+
+---@return {time: number, destination: string}?
+local function specialFlightTime(key)
+	local learned = learnedData("special")
+	local shipped = ns.SpecialFlights
+	return learned and learned[key] or shipped and shipped[key]
+end
+
+---Sets up a special flight if a gossip option was chosen just before control was lost
+---@return boolean
+function mod:PrepareSpecialFlight()
+	local pending = pendingGossip
+	pendingGossip = nil
+	if self.state ~= "IDLE" or not pending or GetTime() - pending.time > GOSSIP_FLIGHT_WINDOW then
+		return false
+	end
+	local known = specialFlightTime(pending.key)
+	DBM:Debug(("Special flight from gossip option %s, %s"):format(
+		pending.key, known and ("%s %d s"):format(known.destination, known.time) or "time unknown"
+	))
+	self.special, self.specialConfirmed = pending.key, false
+	self.flightRequestTime = pending.time
+	self.flightPath = known and {{time = known.time, name = known.destination}} or {}
+	self.flightFrom, self.flightTo, self.flightRoute = nil, nil, nil
+	local key = pending.key
+	C_Timer.After(TAXI_CHECK_DELAY, function()
+		if self.state ~= "IN_FLIGHT" or self.special ~= key then return end
+		if UnitOnTaxi("player") then
+			self.specialConfirmed = true
+		else
+			DBM:Debug("Not on a taxi after gossip option " .. key .. ", not a flight")
+			self:CancelFlight()
+		end
+	end)
+	return true
+end
+
 function mod:PLAYER_CONTROL_LOST()
-	if self.state ~= "WAIT_FOR_START" then return end
+	if self.state ~= "WAIT_FOR_START" and not self:PrepareSpecialFlight() then return end
 	local delay = GetTime() - self.flightRequestTime
 	if delay > 5 then
 		DBM:Debug("PLAYER_CONTROL_LOST " .. delay .. " seconds after TakeTaxiNodes, ignoring")
@@ -74,6 +130,7 @@ function mod:CancelFlight()
 	timer:Stop()
 	timerVia:Stop()
 	self.state = "IDLE"
+	self.special, self.specialConfirmed = nil, nil
 end
 
 function mod:OnEarlyLandingRequest()
@@ -161,9 +218,31 @@ function mod:TAXIMAP_OPENED()
 	end
 end
 
+function mod:LandSpecialFlight(actualTime)
+	local lastHop = self.flightPath[#self.flightPath]
+	local destination = GetSubZoneText()
+	if destination == "" then
+		destination = GetZoneText()
+	end
+	DBM:Debug(("Special flight %s to %s took %.1f seconds (%s predicted)"):format(
+		self.special, destination, actualTime, lastHop and lastHop.time or "none"
+	))
+	if self.specialConfirmed and not self.earlyLandingRequested and actualTime >= 5 then
+		local special = learnedData("special", true)
+		if special then
+			special[self.special] = {time = math.floor(actualTime + 0.5), destination = destination}
+		end
+	end
+end
+
 function mod:PLAYER_CONTROL_GAINED()
 	if self.state ~= "IN_FLIGHT" then return end
 	local actualTime = GetTime() - self.controlLostTime
+	if self.special then
+		self:LandSpecialFlight(actualTime)
+		self:CancelFlight()
+		return
+	end
 	local lastHop = self.flightPath[#self.flightPath]
 	DBM:Debug(("Flight from %s to %s took %.1f seconds (%s predicted)"):format(
 		self.flightFrom.name, self.flightTo.name, actualTime, lastHop and lastHop.time or "none"
@@ -176,6 +255,7 @@ function mod:PLAYER_CONTROL_GAINED()
 end
 
 local function TakeTaxiNodeHook(slot)
+	pendingGossip = nil -- the gossip option opened the taxi map, this is a normal flight
 	local flightPath, from, to, routeIds = flightCalc:PathToSlot(slot)
 	if flightPath then
 		mod.flightRequestTime = GetTime()
@@ -193,6 +273,24 @@ local function TaxiRequestEarlyLandingHook()
 	mod:OnEarlyLandingRequest()
 end
 hooksecurefunc("TaxiRequestEarlyLanding", TaxiRequestEarlyLandingHook)
+
+if C_GossipInfo then
+	if C_GossipInfo.SelectOption then
+		hooksecurefunc(C_GossipInfo, "SelectOption", onGossipOptionSelected)
+	end
+	if C_GossipInfo.SelectOptionByIndex then
+		-- The gossip window chooses by position; the options are still readable in the post-hook
+		hooksecurefunc(C_GossipInfo, "SelectOptionByIndex", function(index)
+			for _, option in ipairs(C_GossipInfo.GetOptions() or {}) do
+				if option.orderIndex == index then
+					onGossipOptionSelected(option.gossipOptionID)
+					return
+				end
+			end
+			pendingGossip = nil
+		end)
+	end
+end
 
 local function AcceptBattlefieldPortHook(index, acceptFlag)
 	if acceptFlag then

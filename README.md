@@ -14,6 +14,7 @@ This means that this works best in Classic and WotLK, Retail players may want to
 * Updates timer if you request an early stop
 * Independent of client locale, works with all languages
 * Learns flight times while you fly and uses them next time
+* Timers for special flights started by talking to an NPC, such as the druid flight from Moonglade
 
 ## FAQ
 

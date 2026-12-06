@@ -45,7 +45,7 @@ local function loadBase(faction)
 	runFile(filenameBase, nil, ns)
 	return ns
 end
-local merged, base, names = {routes = {}}, {routes = {}}, {}
+local merged, base, names = {routes = {}, special = {}}, {routes = {}, special = {}}, {}
 for _, kind in ipairs(kinds) do
 	merged[kind.learned], base[kind.learned] = {}, {}
 end
@@ -58,6 +58,9 @@ for _, faction in ipairs(factions) do
 	-- Times of exact routes, keyed by the node IDs of start, stops and destination ("26-28-64")
 	merged.routes[faction] = mergedNs.FlightRoutes or {}
 	base.routes[faction] = baseNs.FlightRoutes or {}
+	-- Flights started from a gossip option, keyed by NPC and option ("11800:97066"): {time = seconds, destination = subzone}
+	merged.special[faction] = mergedNs.SpecialFlights or {}
+	base.special[faction] = baseNs.SpecialFlights or {}
 end
 for line in io.lines(filenameBase) do
 	local id, name = line:match("^%s*%[(%d+)%].-%-%- (.-)%s*$")
@@ -76,6 +79,15 @@ for _, filename in ipairs(filenamesLearned) do
 		for id, name in pairs(learned.names or {}) do
 			-- Names are only comments; keep the existing (English) ones, learned names may be in any locale.
 			names[id] = names[id] or name
+		end
+		for faction, learnedSpecial in pairs(learned.special or {}) do
+			if not merged.special[faction] then
+				io.stderr:write(("ignoring special flights for faction %s in %s\n"):format(tostring(faction), filename))
+			else
+				for key, flight in pairs(learnedSpecial) do
+					merged.special[faction][key] = {time = flight.time, destination = flight.destination}
+				end
+			end
 		end
 		for faction, learnedRoutes in pairs(learned.routes or {}) do
 			if not merged.routes[faction] then
@@ -158,8 +170,30 @@ for _, faction in ipairs(factions) do
 end
 io.stderr:write(("%d flight routes added or changed\n"):format(numRouteChanges))
 
+local numSpecialChanges = 0
+for _, faction in ipairs(factions) do
+	for _, key in ipairs(sortedKeys(merged.special[faction])) do
+		local old, new = base.special[faction][key], merged.special[faction][key]
+		if not old or old.time ~= new.time or old.destination ~= new.destination then
+			numSpecialChanges = numSpecialChanges + 1
+			io.stderr:write(("%s: special flight %s to %s: %s -> %d s\n"):format(
+				faction, key, new.destination, old and tostring(old.time) or "new", new.time
+			))
+		end
+	end
+end
+io.stderr:write(("%d special flights added or changed\n"):format(numSpecialChanges))
+
 local function numLength(x)
 	return #tostring(x)
+end
+
+local function printSpecial(flights)
+	print("\tns.SpecialFlights = {")
+	for _, key in ipairs(sortedKeys(flights)) do
+		print(("\t\t[%q] = {time = %d, destination = %q},"):format(key, flights[key].time, flights[key].destination))
+	end
+	print("\t}")
 end
 
 local function printRoutes(routes)
@@ -211,7 +245,8 @@ print[[-- This file is auto-generated, DO NOT EDIT BY HAND.
 -- See import-learned.sh for details on re-generation.
 -- FlightRoutes are seconds for exact routes (keyed by the node IDs of start, stops and destination), FlightTimes are
 -- seconds between two nodes on an unknown route (InFlight data and older measurements), FlightPrices are in copper
--- (prices are not used by the AddOn yet).
+-- (prices are not used by the AddOn yet). SpecialFlights are flights started from a gossip option (keyed by the NPC's
+-- creature ID and the option ID), with the subzone they land in.
 
 local _, ns = ...
 ]]
@@ -224,6 +259,9 @@ for i, faction in ipairs(factions) do
 		end
 		if kind.learned == "times" and next(merged.routes[faction]) then
 			printRoutes(merged.routes[faction])
+		end
+		if kind.learned == "times" and next(merged.special[faction]) then
+			printSpecial(merged.special[faction])
 		end
 	end
 end
