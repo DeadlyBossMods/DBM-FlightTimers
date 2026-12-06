@@ -2,7 +2,8 @@
 -- See import-learned.sh for details on re-generation.
 -- FlightRoutes are seconds for exact routes (keyed by the node IDs of start, stops and destination), FlightTimes are
 -- seconds between two nodes on an unknown route (InFlight data and older measurements), FlightPrices are in copper
--- (prices are not used by the AddOn yet).
+-- (prices are not used by the AddOn yet). SpecialFlights are flights started from a gossip option (keyed by the NPC's
+-- creature ID and the option ID), with the subzone they land in.
 
 local _, ns = ...
 
@@ -943,7 +944,8 @@ elseif UnitFactionGroup("player") == "Alliance" then
 	}
 	ns.FlightRoutes = {
 		["14-66"]               = 81,  -- Southshore, Hillsbrad > Chillwind Camp, Western Plaguelands
-		["2-19"]                = 245, -- Stormwind, Elwynn > Booty Bay, Stranglethorn
+		["16-14"]               = 87,  -- Refuge Pointe, Arathi > Southshore, Hillsbrad
+		["2-19"]                = 244, -- Stormwind, Elwynn > Booty Bay, Stranglethorn
 		["2-5"]                 = 113, -- Stormwind, Elwynn > Lakeshire, Redridge
 		["2-6"]                 = 259, -- Stormwind, Elwynn > Ironforge, Dun Morogh
 		["2-6-43"]              = 508, -- Stormwind, Elwynn > Ironforge, Dun Morogh > Aerie Peak, The Hinterlands
@@ -953,9 +955,11 @@ elseif UnitFactionGroup("player") == "Alliance" then
 		["26-27"]               = 84,  -- Auberdine, Darkshore > Rut'theran Village, Teldrassil
 		["26-49"]               = 151, -- Auberdine, Darkshore > Moonglade
 		["26-64"]               = 300, -- Auberdine, Darkshore > Talrendis Point, Azshara
+		["27-26"]               = 85,  -- Rut'theran Village, Teldrassil > Auberdine, Darkshore
 		["27-26-49"]            = 236, -- Rut'theran Village, Teldrassil > Auberdine, Darkshore > Moonglade
 		["31-39"]               = 171, -- Thalanaar, Feralas > Gadgetzan, Tanaris
-		["32-39"]               = 157, -- Theramore, Dustwallow Marsh > Gadgetzan, Tanaris
+		["32-39"]               = 156, -- Theramore, Dustwallow Marsh > Gadgetzan, Tanaris
+		["32-64"]               = 235, -- Theramore, Dustwallow Marsh > Talrendis Point, Azshara
 		["3242-52-64-80-32-39"] = 413, -- Tainted Foothills, Mount Hyjal > Everlook, Winterspring > Talrendis Point, Azshara > Ratchet, The Barrens > Theramore, Dustwallow Marsh > Gadgetzan, Tanaris
 		["39-31"]               = 177, -- Gadgetzan, Tanaris > Thalanaar, Feralas
 		["39-79"]               = 104, -- Gadgetzan, Tanaris > Marshal's Refuge, Un'Goro Crater
@@ -963,9 +967,12 @@ elseif UnitFactionGroup("player") == "Alliance" then
 		["41-73"]               = 159, -- Feathermoon, Feralas > Cenarion Hold, Silithus
 		["43-6"]                = 255, -- Aerie Peak, The Hinterlands > Ironforge, Dun Morogh
 		["49-52"]               = 130, -- Moonglade > Everlook, Winterspring
-		["52-3242"]             = 81,  -- Everlook, Winterspring > Tainted Foothills, Mount Hyjal
+		["52-3242"]             = 82,  -- Everlook, Winterspring > Tainted Foothills, Mount Hyjal
 		["559-3242"]            = 38,  -- Summit of Eternity, Mount Hyjal > Tainted Foothills, Mount Hyjal
+		["6-14"]                = 265, -- Ironforge, Dun Morogh > Southshore, Hillsbrad
+		["6-2"]                 = 211, -- Ironforge, Dun Morogh > Stormwind, Elwynn
 		["6-66"]                = 294, -- Ironforge, Dun Morogh > Chillwind Camp, Western Plaguelands
+		["6-67"]                = 348, -- Ironforge, Dun Morogh > Light's Hope Chapel, Eastern Plaguelands
 		["6-7"]                 = 129, -- Ironforge, Dun Morogh > Menethil Harbor, Wetlands
 		["6-74"]                = 87,  -- Ironforge, Dun Morogh > Thorium Point, Searing Gorge
 		["64-28"]               = 153, -- Talrendis Point, Azshara > Astranaar, Ashenvale
@@ -979,6 +986,9 @@ elseif UnitFactionGroup("player") == "Alliance" then
 		["80-32-31-41"]         = 446, -- Ratchet, The Barrens > Theramore, Dustwallow Marsh > Thalanaar, Feralas > Feathermoon, Feralas
 		["80-32-39"]            = 262, -- Ratchet, The Barrens > Theramore, Dustwallow Marsh > Gadgetzan, Tanaris
 		["80-32-39-79"]         = 365, -- Ratchet, The Barrens > Theramore, Dustwallow Marsh > Gadgetzan, Tanaris > Marshal's Refuge, Un'Goro Crater
+	}
+	ns.SpecialFlights = {
+		["11800:97066"] = {time = 152, destination = "Rut'theran Village"},
 	}
 	ns.FlightPrices = {
 		[2] = { -- Stormwind, Elwynn
@@ -1052,6 +1062,24 @@ elseif UnitFactionGroup("player") == "Alliance" then
 			[71]   = 2088, -- Morgan's Vigil, Burning Steppes
 			[74]   = 1341, -- Thorium Point, Searing Gorge
 			[3276] = 1143, -- Farholde Keep, Riverglades
+		},
+		[16] = { -- Refuge Pointe, Arathi
+			[2]    = 639,  -- Stormwind, Elwynn
+			[4]    = 738,  -- Sentinel Hill, Westfall
+			[5]    = 2277, -- Lakeshire, Redridge
+			[6]    = 477,  -- Ironforge, Dun Morogh
+			[7]    = 297,  -- Menethil Harbor, Wetlands
+			[8]    = 99,   -- Thelsamar, Loch Modan
+			[12]   = 2574, -- Darkshire, Duskwood
+			[14]   = 297,  -- Southshore, Hillsbrad
+			[19]   = 1206, -- Booty Bay, Stranglethorn
+			[43]   = 657,  -- Aerie Peak, The Hinterlands
+			[45]   = 2835, -- Nethergarde Keep, Blasted Lands
+			[66]   = 1575, -- Chillwind Camp, Western Plaguelands
+			[67]   = 1575, -- Light's Hope Chapel, Eastern Plaguelands
+			[71]   = 2088, -- Morgan's Vigil, Burning Steppes
+			[74]   = 1341, -- Thorium Point, Searing Gorge
+			[3276] = 666,  -- Farholde Keep, Riverglades
 		},
 		[26] = { -- Auberdine, Darkshore
 			[27]   = 0,    -- Rut'theran Village, Teldrassil
@@ -1194,6 +1222,7 @@ elseif UnitFactionGroup("player") == "Alliance" then
 			[73]   = 2331, -- Cenarion Hold, Silithus
 			[79]   = 3645, -- Marshal's Refuge, Un'Goro Crater
 			[80]   = 1674, -- Ratchet, The Barrens
+			[559]  = 1674, -- Summit of Eternity, Mount Hyjal
 			[3242] = 1215, -- Tainted Foothills, Mount Hyjal
 		},
 		[52] = { -- Everlook, Winterspring
@@ -1211,6 +1240,7 @@ elseif UnitFactionGroup("player") == "Alliance" then
 			[73]   = 3654, -- Cenarion Hold, Silithus
 			[79]   = 2727, -- Marshal's Refuge, Un'Goro Crater
 			[80]   = 756,  -- Ratchet, The Barrens
+			[559]  = 756,  -- Summit of Eternity, Mount Hyjal
 			[3242] = 297,  -- Tainted Foothills, Mount Hyjal
 		},
 		[64] = { -- Talrendis Point, Azshara
@@ -1228,6 +1258,7 @@ elseif UnitFactionGroup("player") == "Alliance" then
 			[73]   = 2997, -- Cenarion Hold, Silithus
 			[79]   = 2070, -- Marshal's Refuge, Un'Goro Crater
 			[80]   = 99,   -- Ratchet, The Barrens
+			[559]  = 1683, -- Summit of Eternity, Mount Hyjal
 			[3242] = 1224, -- Tainted Foothills, Mount Hyjal
 		},
 		[66] = { -- Chillwind Camp, Western Plaguelands
