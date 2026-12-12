@@ -7,7 +7,9 @@ mod:SetZone(DBM_DISABLE_ZONE_DETECTION)
 mod:RegisterEvents(
 	"PLAYER_CONTROL_LOST",
 	"PLAYER_CONTROL_GAINED",
-	"TAXIMAP_OPENED"
+	"TAXIMAP_OPENED",
+	"GOSSIP_SHOW",
+	"GOSSIP_OPTIONS_REFRESHED"
 )
 
 mod.state = "IDLE" -- IDLE | WAIT_FOR_START | IN_FLIGHT | LEARNING
@@ -55,14 +57,29 @@ local GOSSIP_FLIGHT_WINDOW = 2 -- seconds from choosing the option to takeoff
 local TAXI_CHECK_DELAY = 1     -- UnitOnTaxi is still false at PLAYER_CONTROL_LOST, true a second later
 local issecretvalue = issecretvalue or function() return false end
 local pendingGossip -- {key = "<npcID>:<optionID>", time = GetTime()}
+-- The open gossip window, read when it opens: choosing an option clears the client's option list
+local gossipNpcID, gossipOptionIDs -- gossipOptionIDs[orderIndex] = gossipOptionID
+
+local function npcID()
+	local ok, guid = pcall(UnitGUID, "npc")
+	if not ok or type(guid) ~= "string" or issecretvalue(guid) then return nil end
+	return guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+end
+
+function mod:GOSSIP_SHOW()
+	gossipNpcID, gossipOptionIDs = npcID(), {}
+	for _, option in ipairs(C_GossipInfo.GetOptions() or {}) do
+		gossipOptionIDs[option.orderIndex] = option.gossipOptionID
+	end
+end
+mod.GOSSIP_OPTIONS_REFRESHED = mod.GOSSIP_SHOW
 
 local function onGossipOptionSelected(optionID)
 	pendingGossip = nil
-	local ok, guid = pcall(UnitGUID, "npc")
-	if not ok or type(guid) ~= "string" or issecretvalue(guid) or not optionID then return end
-	local npcID = guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
-	if npcID then
-		pendingGossip = {key = npcID .. ":" .. optionID, time = GetTime()}
+	local npc = npcID() or gossipNpcID
+	DBM:Debug(("Gossip option %s chosen at NPC %s"):format(tostring(optionID), tostring(npc)))
+	if npc and optionID then
+		pendingGossip = {key = npc .. ":" .. optionID, time = GetTime()}
 	end
 end
 
@@ -279,15 +296,9 @@ if C_GossipInfo then
 		hooksecurefunc(C_GossipInfo, "SelectOption", onGossipOptionSelected)
 	end
 	if C_GossipInfo.SelectOptionByIndex then
-		-- The gossip window chooses by position; the options are still readable in the post-hook
+		-- The gossip window chooses by position (orderIndex)
 		hooksecurefunc(C_GossipInfo, "SelectOptionByIndex", function(index)
-			for _, option in ipairs(C_GossipInfo.GetOptions() or {}) do
-				if option.orderIndex == index then
-					onGossipOptionSelected(option.gossipOptionID)
-					return
-				end
-			end
-			pendingGossip = nil
+			onGossipOptionSelected(gossipOptionIDs and gossipOptionIDs[index])
 		end)
 	end
 end
